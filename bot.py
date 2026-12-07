@@ -450,12 +450,51 @@ class PrescriptBot(discord.Client):
         await super().close()
 
 
+_TOKEN_RE = re.compile(r"[\w-]{15,}\.[\w-]{5,}\.[\w-]{20,}")
+
+
+def clean_token(raw: str) -> str:
+    """
+    Pull a bot token out of whatever was pasted into the DISCORD_TOKEN variable.
+
+    Tolerates quotes, spaces, a 'DISCORD_TOKEN=' prefix, extra lines, and a token that
+    was split by line breaks while pasting. The token itself is never printed.
+    """
+    raw = raw or ""
+    match = _TOKEN_RE.search(raw)  # token on its own line, maybe with other text around it
+    if not match:
+        match = _TOKEN_RE.search(re.sub(r"\s+", "", raw))  # token split by line breaks
+    if not match:
+        raise SystemExit(
+            "DISCORD_TOKEN does not look like a Discord bot token. In your host's variables, delete it "
+            "and add it again: the value must be only the token, on one line, with no quotes or spaces."
+        )
+    token = match.group(0)
+    if token != raw:
+        log.warning("DISCORD_TOKEN contained extra characters (spaces, quotes or line breaks). "
+                    "They were removed, but please re-enter the variable cleanly.")
+    return token
+
+
 def main() -> None:
-    token = os.getenv("DISCORD_TOKEN", "").strip()
-    if not token:
-        raise SystemExit("DISCORD_TOKEN is missing. Copy .env.example to .env and paste your bot token.")
     discord.utils.setup_logging(level=logging.INFO)
-    PrescriptBot().run(token, log_handler=None)
+    raw = os.getenv("DISCORD_TOKEN", "")
+    if not raw.strip():
+        raise SystemExit("DISCORD_TOKEN is missing. Set it in your host's variables (or in .env).")
+    token = clean_token(raw)
+    parts = token.split(".")
+    # Safe diagnostics: shape only, never the token itself.
+    log.info("Token check: %d chars, parts %s, raw variable had %d chars",
+             len(token), "/".join(str(len(x)) for x in parts), len(raw))
+    log.info("Database path: %s", os.getenv("DATABASE_PATH", "").strip() or "prescripts.db")
+    try:
+        PrescriptBot().run(token, log_handler=None)
+    except discord.LoginFailure:
+        raise SystemExit(
+            "LOGIN FAILED: Discord rejected the bot token. It is wrong, or it was reset. "
+            "Developer Portal > Bot > Reset Token, copy the NEW token and paste only the token "
+            "into the DISCORD_TOKEN variable."
+        )
 
 
 if __name__ == "__main__":

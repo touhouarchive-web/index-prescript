@@ -15,6 +15,7 @@ import os
 import time
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from pathlib import Path
 from typing import AsyncIterator, Iterable, List, Optional, Tuple
 
 import aiosqlite
@@ -26,7 +27,7 @@ load_dotenv()
 # TUNABLES (override through .env)
 # --------------------------------------------------------------------------- #
 
-DB_PATH = os.getenv("DATABASE_PATH", "prescripts.db")
+DB_PATH = os.getenv("DATABASE_PATH", "").strip() or "prescripts.db"
 
 BASE_XP = 25
 URGENT_BASE_XP = 50  # double base XP
@@ -321,6 +322,7 @@ class Database:
     # -- lifecycle ---------------------------------------------------------- #
 
     async def connect(self) -> None:
+        Path(self.path).expanduser().resolve().parent.mkdir(parents=True, exist_ok=True)
         self.conn = await aiosqlite.connect(self.path)
         self.conn.row_factory = aiosqlite.Row
         await self.conn.execute("PRAGMA journal_mode=WAL")
