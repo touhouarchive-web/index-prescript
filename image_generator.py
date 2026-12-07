@@ -10,7 +10,8 @@ Renders the Index terminal-style Prescript card (800x1000 PNG, pitch black).
 * HUD     : faint corner brackets + scanlines, and a dark-cyan footer stamp.
 * Urgent  : electric cyan/white pulsing border rings and a [URGENT DIRECTIVE] header.
 
-Font lookup order: $FONT_PATH, assets/font.ttf, ./font.ttf (bundled), common system fonts,
+Font lookup order: $FONT_PATH, assets/font.ttf, ./font.ttf (bundled DotGothic16 pixel font),
+common system monospace fonts,
 then Pillow's built-in font (works, but is not monospaced).
 """
 
@@ -41,8 +42,8 @@ FAINT_CYAN = (16, 96, 128)  # footer stamp
 DIM_CYAN = (0, 52, 74)  # HUD brackets, normal border
 
 EMBLEM_BOX = 440  # art size (px) before the glow padding
-EMBLEM_PAD = 70
-EMBLEM_TOP = 70  # y of the padded emblem layer
+EMBLEM_PAD = 130  # room for the glow to fade out completely
+EMBLEM_TOP = 10  # y of the padded emblem layer (art itself starts at EMBLEM_TOP + EMBLEM_PAD)
 TEXT_REGION = (630, 900)  # vertical band where the Prescript text is centered
 TEXT_MAX_WIDTH = 680
 MAX_LINES = 5
@@ -192,23 +193,37 @@ def _draw_emblem_art(size: int = EMBLEM_BOX) -> Image.Image:
 
 
 def _load_custom_emblem() -> Optional[Image.Image]:
+    """
+    Load emblem.png (transparent or black background). It is flattened on black,
+    trimmed of empty margins and scaled to fit the emblem box, up or down.
+    """
     for candidate in (ASSETS_DIR / "emblem.png", BASE_DIR / "emblem.png"):
         if candidate.is_file():
             try:
                 img = Image.open(candidate).convert("RGBA")
             except OSError:
                 continue
-            img.thumbnail((EMBLEM_BOX, EMBLEM_BOX), Image.LANCZOS)
-            flat = Image.new("RGB", (EMBLEM_BOX, EMBLEM_BOX), BLACK)
-            flat.paste(img, ((EMBLEM_BOX - img.width) // 2, (EMBLEM_BOX - img.height) // 2), img)
-            return flat
+            flat = Image.new("RGB", img.size, BLACK)
+            flat.paste(img, mask=img.getchannel("A"))
+            bbox = flat.convert("L").point(lambda v: 255 if v > 6 else 0).getbbox()
+            if bbox:
+                flat = flat.crop(bbox)
+            fitted = ImageOps.contain(flat, (EMBLEM_BOX - 40, EMBLEM_BOX - 40), Image.LANCZOS)
+            out = Image.new("RGB", (EMBLEM_BOX, EMBLEM_BOX), BLACK)
+            out.paste(fitted, ((EMBLEM_BOX - fitted.width) // 2, (EMBLEM_BOX - fitted.height) // 2))
+            return out
     return None
 
 
 @lru_cache(maxsize=1)
 def _emblem_layer() -> Image.Image:
     """Emblem + multi-pass cyan glow on black, padded so the glow is not clipped."""
-    art = _load_custom_emblem() or _draw_emblem_art()
+    custom = _load_custom_emblem()
+    art = custom or _draw_emblem_art()
+    # Custom logos usually ship with their own glow: add only a faint, deeper-blue halo so the
+    # logo keeps its original colors instead of washing out toward cyan.
+    halo_gain = 0.22 if custom is not None else 1.0
+    halo_color = (20, 70, 220) if custom is not None else GLOW_CYAN
     size = EMBLEM_BOX + 2 * EMBLEM_PAD
     padded = Image.new("RGB", (size, size), BLACK)
     # Center on the artwork's visual bounding box, not on its canvas.
@@ -217,7 +232,7 @@ def _emblem_layer() -> Image.Image:
     padded.paste(art, (EMBLEM_PAD + dx, EMBLEM_PAD))
     mask = padded.convert("L")
     mask = ImageOps.autocontrast(mask)
-    halo = _glow(mask, GLOW_CYAN, [(40, 0.9), (22, 1.0), (10, 1.2), (4, 1.4)])
+    halo = _glow(mask, halo_color, [(r, g * halo_gain) for r, g in ((40, 0.9), (22, 1.0), (10, 1.2), (4, 1.4))])
     return ImageChops.add(halo, padded)
 
 
@@ -242,13 +257,13 @@ def _wrap(text: str, font: ImageFont.FreeTypeFont, max_width: int) -> List[str]:
 
 def _fit_text(text: str) -> Tuple[ImageFont.FreeTypeFont, List[str], int]:
     """Largest font size that wraps into at most MAX_LINES lines."""
-    for size in (36, 34, 32, 30, 28, 26, 24, 22, 20):
+    for size in (48, 40, 32, 28, 24, 20):  # DotGothic16 is crispest at 16 / 32 / 48
         font = _font(size)
         lines = _wrap(text, font, TEXT_MAX_WIDTH)
         if len(lines) <= MAX_LINES:
             return font, lines, size
-    font = _font(18)
-    return font, _wrap(text, font, TEXT_MAX_WIDTH)[:MAX_LINES], 18
+    font = _font(16)
+    return font, _wrap(text, font, TEXT_MAX_WIDTH)[:MAX_LINES], 16
 
 
 # --------------------------------------------------------------------------- #
@@ -315,7 +330,7 @@ def render_prescript_card(
 
     # urgent header
     if urgent:
-        header_font = _font(30)
+        header_font = _font(32)
         header = "[URGENT DIRECTIVE]"
         hmask = Image.new("L", (WIDTH, HEIGHT), 0)
         ImageDraw.Draw(hmask).text((WIDTH // 2, 74), header, font=header_font, fill=255, anchor="mm")
@@ -325,7 +340,7 @@ def render_prescript_card(
 
     # prescript text
     font, lines, size = _fit_text(text)
-    line_h = int(size * 1.5)
+    line_h = int(size * 1.4)
     block_h = line_h * len(lines)
     top = TEXT_REGION[0] + max(0, (TEXT_REGION[1] - TEXT_REGION[0] - block_h) // 2)
 
